@@ -1,8 +1,29 @@
 from __future__ import annotations
 
 import sys
+import os
+# 添加这行来检查defusedxml是否能正确导入
+try:
+    import defusedxml.ElementTree
+    # 只在详细模式下打印导入信息
+    if len(sys.argv) <= 1 or "--verbose" in sys.argv:
+        print("defusedxml.ElementTree 导入成功")
+except ImportError as e:
+    if len(sys.argv) <= 1 or "--verbose" in sys.argv:
+        print(f"defusedxml.ElementTree 导入失败: {e}")
+    # 尝试其他可能的导入方式
+    try:
+        from defusedxml import ElementTree
+        if len(sys.argv) <= 1 or "--verbose" in sys.argv:
+            print("备选导入方式成功")
+    except ImportError as e2:
+        if len(sys.argv) <= 1 or "--verbose" in sys.argv:
+            print(f"备选导入方式也失败: {e2}")
+
 from pathlib import Path
 import matplotlib
+# 使用非交互后端，避免缺失的 Tcl/Tk 导致的崩溃
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -22,15 +43,16 @@ CONFIG = {
     "THRESHOLD_STD": 3,              # 峰检测阈值标准差倍数（数值越大，检测到的峰越少）
     "BASELINE_ROWS": 5,              # 用于计算基线的前N行数据（仅在BASELINE_METHOD="head_mean"时使用）
     "BASELINE_METHOD": "mode",       # 基线计算方法："head_mean"=前N行均值，"mode"=全列众数
+    "VERBOSE_OUTPUT": True,          # 是否输出详细信息（False则只输出关键信息）
     
     # -------------------- 峰缩小处理参数 -------------------- #
-    "PEAK_SCALE": 0.71,              # 前5个峰的缩小比例（0.60表示缩小到原来的60%）
+    "PEAK_SCALE": 0.74,              # 前5个峰的缩小比例（0.60表示缩小到原来的60%）
     
     # -------------------- 第6个峰生成参数 -------------------- #
     "NEW_PEAK": {
-        "height_scale": 0.59,        # 第6个峰的高度缩放比例（0.85表示为第5个峰高度的85%）
-        "additional_time_units": -1,   # 第6个峰比第5个峰增加的时间单位数（正数=拉伸，负数=压缩，0=保持不变）
-        "interval_time": 100,         # 第6个峰与前一个峰的时间间隔（固定150个时间单位）
+        "height_scale": 0.85,        # 第6个峰的高度缩放比例（0.85表示为第5个峰高度的85%）
+        "additional_time_units": -40,   # 第6个峰比第5个峰增加的时间单位数（正数=拉伸，负数=压缩，0=保持不变）
+        "interval_time": 150,         # 第6个峰与前一个峰的时间间隔（固定150个时间单位）
         "baseline_tail_length": 50,   # 第6个峰后的基线尾部长度（50个时间单位）
         "length_scale": 1.000,        # 第6个峰的时间长度缩放因子（1.005表示增加0.5%）
     },
@@ -222,7 +244,9 @@ height_scale: float | None = None, length_scale: float | None = None) -> tuple[n
     
     # 分析宽度参数对第6个峰的影响
     impact = analyze_width_parameter_impact(n_old, additional_time_units, length_scale)
-    print_width_impact_report(impact)
+    # 只在详细模式下打印影响报告
+    if CONFIG["VERBOSE_OUTPUT"]:
+        print_width_impact_report(impact)
     
     # 根据 additional_time_units 和 length_scale 控制 n_new 的值
     n_new = impact['new_length']
@@ -303,7 +327,9 @@ height_scale: float | None = None, length_scale: float | None = None) -> tuple[n
     new_ai = np.concatenate([ai_data, peak_ai_scaled, baseline_tail_ai])
     new_time = np.concatenate([time, peak_time_scaled, baseline_tail_time])
 
-    print(f"✅ 已成功插入第6个峰: 高度缩放 {height_scale:.2f}, 与前峰间隔 {fixed_interval:.2f}")
+    # 只在详细模式下打印成功插入峰的信息
+    if CONFIG["VERBOSE_OUTPUT"]:
+        print(f"✅ 已成功插入第6个峰: 高度缩放 {height_scale:.2f}, 与前峰间隔 {fixed_interval:.2f}")
     return new_ai, new_time
 
 
@@ -422,7 +448,12 @@ def main():
                         help="第 6 峰比第 5 峰增加的时间单位数 (正数=拉伸，负数=压缩，0=不变)")
     parser.add_argument("--length-scale", dest="length_scale", type=float, default=None,
                         help="第 6 峰长度缩放因子 (例如 1.005 表示增加 0.5%)")
+    parser.add_argument("--quiet", "-q", dest="quiet", action="store_true",
+                        help="静默模式，只输出关键信息")
     args = parser.parse_args()
+
+    # 更新详细输出设置
+    CONFIG["VERBOSE_OUTPUT"] = not args.quiet
 
     excel_path = Path(args.excel)
     if not excel_path.exists():
@@ -433,11 +464,11 @@ def main():
 
     # 检测峰段
     segments = detect_peak_segments(df["AI"].values)
-    if segments:
+    if segments and CONFIG["VERBOSE_OUTPUT"]:
         print("检测到峰段:")
         for s, e in segments:
             print(f"  {s} -> {e}")
-    else:
+    elif CONFIG["VERBOSE_OUTPUT"]:
         print("未检测到峰段，数据可能都在基线内。")
 
     # Step1: 对前五个峰进行整体缩小处理
@@ -470,4 +501,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
